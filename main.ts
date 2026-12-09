@@ -1,20 +1,23 @@
-// Surge-rider paper trading bot for the Pump.fun 6H replay (make.fun).
+// Patient completer-rider paper trading bot for the Pump.fun 6H replay
+// (make.fun).
 //
-// Idea, in one line: a few pump.fun coins run away and multiply while most
-// die; catch the runners early, add to them as they keep rising, and let a
-// trailing stop - not hope - decide the exit.
+// Idea, in one line: most pump.fun coins die within minutes; the few that
+// survive and keep climbing for ~20 minutes with real reserves behind them
+// are the ones that can complete - ride only those, with size, and let a
+// wide trailing stop - not hope - decide the exit.
 //
-// Entry: a coin whose price is up at least MOM from ~600 slots ago AND is
-// still rising over the last ~150 slots, with the last 20 trades mostly
-// buys (real demand, not one wash trade) and real SOL reserves above a
-// liquidity floor. First buy is small; pyramid: each further buy when the
-// price has risen another 15% from the last buy (at most 3 buys per mint),
-// so size scales with the move because the per-order cap is 1% of real
-// reserves and reserves grow as the coin runs.
-// Exit: trailing stop once the position is well in profit, a hard stop
-// below average entry, a trend-break exit when short momentum turns
-// sharply negative, or a hard time stop. The harness closes positions
-// itself when a curve completes, which is the jackpot case.
+// Entry: a coin whose price is up at least MOM over ~3000 slots AND is
+// still rising over the last ~300 slots, with the last 20 trades mostly
+// buys and real SOL reserves above a 5 SOL floor. First buy is 0.10 SOL;
+// pyramid: each further buy when the price has risen another 25% from the
+// last buy (at most 3 buys per mint), so size scales with the move because
+// the per-order cap is 1% of real reserves and reserves grow as the coin
+// runs. The harness closes positions itself when a curve completes, which
+// is the jackpot case.
+// Exit: wide trailing stop once the position is well in profit, a hard
+// stop below average entry, or a hard time stop. No hair-trigger
+// trend-break exit: runners pull back mid-run and a tight exit would cut
+// them before they complete.
 // Sells accept any slippage (exits must not fail); buys use wide slippage
 // too so latency never turns an order into a paid failure.
 //
@@ -27,29 +30,28 @@ import * as readline from "node:readline";
 // ---------------------------------------------------------------------------
 // Strategy constants (all lamports are bigint; all prices are SOL / token).
 // ---------------------------------------------------------------------------
-const STAKE_LAMPORTS = 50_000_000n; // 0.05 SOL per buy (pyramid adds more)
+const STAKE_LAMPORTS = 100_000_000n; // 0.10 SOL per buy (pyramid adds more)
 const MIN_BUY_LAMPORTS = 10_000_000n; // guardrail: round trip >= 0.01 SOL
 
-const MOM_LONG_PCT = 0.2; // entry: +20% over ~600 slots
-const MOM_SHORT_PCT = 0.03; // entry: still +3% over ~150 slots
-const MOM_LONG_SLOTS = 600;
-const MOM_SHORT_SLOTS = 150;
-const BUY_PRESSURE_MIN = 0.6; // entry: >= 60% of last 20 trades are buys
-const PYRAMID_STEP = 1.15; // add when price is +15% above the last buy
+const MOM_LONG_PCT = 0.5; // entry: +50% over ~3000 slots
+const MOM_SHORT_PCT = 0.05; // entry: still +5% over ~300 slots
+const MOM_LONG_SLOTS = 3000;
+const MOM_SHORT_SLOTS = 300;
+const BUY_PRESSURE_MIN = 0.55; // entry: >= 55% of last 20 trades are buys
+const PYRAMID_STEP = 1.25; // add when price is +25% above the last buy
 const MAX_BUYS_PER_MINT = 3;
 
-const RELAXED_MOM_LONG_PCT = 0.12; // fallback stage 1
-const RELAXED_BUY_PRESSURE_MIN = 0.55;
-const DEEP_MOM_LONG_PCT = 0.08; // fallback stage 2
+const RELAXED_MOM_LONG_PCT = 0.35; // fallback stage 1
+const RELAXED_BUY_PRESSURE_MIN = 0.5;
+const DEEP_MOM_LONG_PCT = 0.25; // fallback stage 2
 const DEEP_BUY_PRESSURE_MIN = 0.5;
 
-const STOP_LOSS = 0.88; // exit: -12% below average entry
-const TRAIL_TRIGGER = 1.15; // once +15%, ratchet the exit up
-const TRAIL_RETREAT = 0.9; // exit if price falls 10% below its peak
-const TREND_BREAK_PCT = -0.15; // exit: short momentum turned -15%
-const TIME_STOP_SLOTS = 6000; // exit whatever the price after this long
+const STOP_LOSS = 0.85; // exit: -15% below average entry
+const TRAIL_TRIGGER = 1.25; // once +25%, ratchet the exit up
+const TRAIL_RETREAT = 0.88; // exit if price falls 12% below its peak
+const TIME_STOP_SLOTS = 12000; // exit whatever the price after this long
 
-const MIN_REAL_RESERVE_LAMPORTS = 2_000_000_000n; // 2 SOL of real reserves
+const MIN_REAL_RESERVE_LAMPORTS = 5_000_000_000n; // 5 SOL of real reserves
 const MIN_TRADES_TO_TRADE = 20; // coin must have traded this often
 const MAX_IDLE_SLOTS = 300; // last trade must be this recent
 const MAX_DRAWDOWN_STOP = 0.4; // stop opening new trades past 40% drawdown
@@ -271,7 +273,7 @@ function getCurve(mint: string, slot: number): Curve {
 // Fold a fresh price observation into the history. Samples are sparse (one
 // per SAMPLE_EVERY slots) so the capped history still spans the long
 // momentum window; samples older than that window are dropped.
-const SAMPLE_EVERY = 25;
+const SAMPLE_EVERY = 50;
 function observePrice(c: Curve, price: number, slot: number): void {
   if (!(price > 0) || !Number.isFinite(price)) return;
   c.lastPrice = price;
@@ -457,12 +459,9 @@ function onBatch(batch: BatchMsg): Order[] {
       const ret = price / entry;
       const peakRet = p.peakPrice / entry;
       const held = batch.slot - p.entrySlot;
-      const momShort = priceAgo(c, batch.slot, MOM_SHORT_SLOTS);
-      const momShortRet = momShort > 0 ? price / momShort - 1 : 0;
       let exit = false;
       if (ret <= STOP_LOSS) exit = true; // hard stop below average entry
       else if (peakRet >= TRAIL_TRIGGER && ret <= peakRet * TRAIL_RETREAT) exit = true; // trailing ratchet
-      else if (momShortRet <= TREND_BREAK_PCT) exit = true; // trend broke
       else if (held >= TIME_STOP_SLOTS) exit = true; // time stop
       if (exit) {
         const tokens = accountTokens.get(p.mint) ?? p.tokens;
