@@ -30,28 +30,28 @@ import * as readline from "node:readline";
 // ---------------------------------------------------------------------------
 // Strategy constants (all lamports are bigint; all prices are SOL / token).
 // ---------------------------------------------------------------------------
-const STAKE_LAMPORTS = 150_000_000n; // 0.15 SOL per buy (pyramid adds more)
+const STAKE_LAMPORTS = 100_000_000n; // 0.10 SOL per buy (pyramid adds more)
 const MIN_BUY_LAMPORTS = 10_000_000n; // guardrail: round trip >= 0.01 SOL
 
-const MOM_LONG_PCT = 0.8; // entry: +80% over ~3000 slots
+const MOM_LONG_PCT = 0.5; // entry: +50% over ~3000 slots
 const MOM_SHORT_PCT = 0.05; // entry: still +5% over ~300 slots
 const MOM_LONG_SLOTS = 3000;
 const MOM_SHORT_SLOTS = 300;
 const BUY_PRESSURE_MIN = 0.55; // entry: >= 55% of last 20 trades are buys
-const PYRAMID_STEP = 1.4; // add when price is +40% above the last buy
+const PYRAMID_STEP = 1.25; // add when price is +25% above the last buy
 const MAX_BUYS_PER_MINT = 3;
 
-const RELAXED_MOM_LONG_PCT = 0.5; // fallback stage 1
+const RELAXED_MOM_LONG_PCT = 0.35; // fallback stage 1
 const RELAXED_BUY_PRESSURE_MIN = 0.5;
-const DEEP_MOM_LONG_PCT = 0.35; // fallback stage 2
+const DEEP_MOM_LONG_PCT = 0.25; // fallback stage 2
 const DEEP_BUY_PRESSURE_MIN = 0.5;
 
-const STOP_LOSS = 0.8; // exit: -20% below average entry
-const TRAIL_TRIGGER = 1.4; // once +40%, ratchet the exit up
-const TRAIL_RETREAT = 0.85; // exit if price falls 15% below its peak
-const TIME_STOP_SLOTS = 18000; // exit whatever the price after this long
+const STOP_LOSS = 0.85; // exit: -15% below average entry
+const TRAIL_TRIGGER = 1.25; // once +25%, ratchet the exit up
+const TRAIL_RETREAT = 0.88; // exit if price falls 12% below its peak
+const TIME_STOP_SLOTS = 12000; // exit whatever the price after this long
 
-const MIN_REAL_RESERVE_LAMPORTS = 10_000_000_000n; // 10 SOL of real reserves
+const MIN_REAL_RESERVE_LAMPORTS = 5_000_000_000n; // 5 SOL of real reserves
 const MIN_TRADES_TO_TRADE = 20; // coin must have traded this often
 const MAX_IDLE_SLOTS = 300; // last trade must be this recent
 const MAX_DRAWDOWN_STOP = 0.4; // stop opening new trades past 40% drawdown
